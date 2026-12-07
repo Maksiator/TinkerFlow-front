@@ -12,6 +12,9 @@ import {
 	ChevronUp,
 	ArrowClockwise,
 	BarChartFill,
+	Grid3x3GapFill,
+	ListTask,
+	BuildingFill,
 } from 'react-bootstrap-icons';
 import { printBatchService, type PrinterSummaryResponse, PrintJobsStates } from '../api/printBatchService';
 import { userService, type User, UserRole } from '../api/userService';
@@ -78,6 +81,16 @@ export function PrinterSummaryModal({ isOpen, onClose }: PrinterSummaryModalProp
 	const [summaryData, setSummaryData] = useState<PrinterSummaryResponse | null>(null);
 	const [isLoading, setIsLoading] = useState(false);
 	const [expandedGroupIds, setExpandedGroupIds] = useState<string[]>([]);
+	const [activeView, setActiveView] = useState<'matrix' | 'groups'>(() => {
+		const saved = localStorage.getItem('tinkerflow_summary_view');
+		if (saved === 'matrix' || saved === 'groups') return saved;
+		return isAdminOrCoordinator ? 'matrix' : 'groups';
+	});
+
+	const handleViewChange = (view: 'matrix' | 'groups') => {
+		setActiveView(view);
+		localStorage.setItem('tinkerflow_summary_view', view);
+	};
 
 	// Pobieranie listy drukarzy (dla Admina/Koordynatora)
 	useEffect(() => {
@@ -157,8 +170,10 @@ export function PrinterSummaryModal({ isOpen, onClose }: PrinterSummaryModalProp
 	const handleCopySummary = () => {
 		if (!summaryData) return;
 
-		let printerText = 'Wszyscy drukarze';
-		if (selectedPrinterId) {
+		let printerText = 'Wszyscy drukarze (łącznie z Biurem)';
+		if (selectedPrinterId === 'office') {
+			printerText = 'Biuro';
+		} else if (selectedPrinterId) {
 			const found = printersList.find((p) => p.id === selectedPrinterId);
 			if (found) printerText = `${found.firstName} ${found.lastName}`;
 		} else if (currentUser?.role === UserRole.Printer) {
@@ -185,9 +200,31 @@ export function PrinterSummaryModal({ isOpen, onClose }: PrinterSummaryModalProp
 		toast.success('Skopiowano podsumowanie do schowka!');
 	};
 
+	const handleCopyMatrixToSpreadsheet = () => {
+		if (!summaryData?.matrix || summaryData.matrix.branches.length === 0) return;
+
+		const { printers, branches, grandTotalPrinted } = summaryData.matrix;
+		const header = ['Oddział', ...printers.map((p) => p.name), 'RAZEM'].join('\t');
+		const rows = branches.map((b) =>
+			[
+				b.branchName,
+				...printers.map((p) => String(b.countsByPrinter[p.key] ?? 0)),
+				String(b.totalPrinted),
+			].join('\t')
+		);
+		const footer = [
+			'RAZEM',
+			...printers.map((p) => String(p.totalPrinted)),
+			String(grandTotalPrinted),
+		].join('\t');
+
+		navigator.clipboard.writeText([header, ...rows, footer].join('\n'));
+		toast.success('Skopiowano tabelę! Możesz wkleić (Ctrl+V) bezpośrednio do Excela lub Arkuszy Google.');
+	};
+
 	return (
 		<div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-3 sm:p-6 backdrop-blur-sm animate-in fade-in duration-200">
-			<div className="flex max-h-[92vh] w-full max-w-4xl flex-col overflow-hidden rounded-2xl bg-white shadow-2xl border border-slate-100">
+			<div className="flex max-h-[92vh] w-full max-w-5xl flex-col overflow-hidden rounded-2xl bg-white shadow-2xl border border-slate-100">
 				{/* NAGŁÓWEK */}
 				<div className="flex items-center justify-between border-b border-slate-100 bg-slate-50/80 px-6 py-4">
 					<div className="flex items-center gap-3">
@@ -282,6 +319,7 @@ export function PrinterSummaryModal({ isOpen, onClose }: PrinterSummaryModalProp
 										className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-bold text-slate-700 outline-none focus:border-purple-500 focus:ring-1 focus:ring-purple-500 shadow-xs"
 									>
 										<option value="">Wszyscy drukarze</option>
+										<option value="office">🏢 Biuro (paczki Biura)</option>
 										{printersList.map((p) => (
 											<option key={p.id} value={p.id}>
 												{p.firstName} {p.lastName}
@@ -382,16 +420,226 @@ export function PrinterSummaryModal({ isOpen, onClose }: PrinterSummaryModalProp
 								</div>
 							</div>
 
-							{/* TABELA PODZIAŁU NA GRUPY */}
-							<div className="space-y-3">
-								<div className="flex items-center justify-between">
-									<h3 className="text-sm font-extrabold text-slate-800">
-										Rozbicie szczegółowe według grup ({summaryData.groupsSummary.length})
-									</h3>
-									<span className="text-xs text-slate-400">
-										Kliknij wiersz grupy, aby zobaczyć szczegóły paczek i uczniów
-									</span>
+							{/* PRZEŁĄCZNIK WIDOKU: MACIERZ (ODDZIAŁY x DRUKARZE) VS GRUPY */}
+							<div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 pb-3">
+								<div className="flex items-center rounded-xl bg-slate-100 p-1 border border-slate-200">
+									<button
+										type="button"
+										onClick={() => handleViewChange('matrix')}
+										className={`flex cursor-pointer items-center gap-2 rounded-lg px-3.5 py-2 text-xs font-bold transition-all ${
+											activeView === 'matrix'
+												? 'bg-white text-purple-700 shadow-sm'
+												: 'text-slate-600 hover:text-slate-900'
+										}`}
+									>
+										<Grid3x3GapFill size={13} />
+										<span>Macierz: Oddziały × Drukarze</span>
+									</button>
+									<button
+										type="button"
+										onClick={() => handleViewChange('groups')}
+										className={`flex cursor-pointer items-center gap-2 rounded-lg px-3.5 py-2 text-xs font-bold transition-all ${
+											activeView === 'groups'
+												? 'bg-white text-purple-700 shadow-sm'
+												: 'text-slate-600 hover:text-slate-900'
+										}`}
+									>
+										<ListTask size={15} />
+										<span>Rozbicie na grupy ({summaryData.groupsSummary.length})</span>
+									</button>
 								</div>
+
+								{activeView === 'matrix' && isAdminOrCoordinator && selectedPrinterId && (
+									<button
+										type="button"
+										onClick={() => setSelectedPrinterId('')}
+										className="cursor-pointer rounded-lg border border-amber-200 bg-amber-50 px-3 py-1.5 text-xs font-bold text-amber-800 hover:bg-amber-100 transition-colors"
+									>
+										Aktywny filtr 1 drukarza — kliknij, aby pokazać wszystkich
+									</button>
+								)}
+							</div>
+
+							{activeView === 'matrix' ? (
+								/* WIDOK 1: MACIERZ KRZYŻOWA (ODDZIAŁY × DRUKARZE) */
+								<div className="space-y-3">
+									<div className="flex flex-wrap items-center justify-between gap-2">
+										<div>
+											<h3 className="text-sm font-extrabold text-slate-800">
+												Macierz wydruków: Oddziały × Drukarze
+											</h3>
+											<p className="text-xs text-slate-500">
+												Liczba faktycznie wydrukowanych modeli (szt.) oraz udział procentowy oddziału w pracy danego drukarza.
+											</p>
+										</div>
+
+										{summaryData.matrix && summaryData.matrix.branches.length > 0 && (
+											<button
+												type="button"
+												onClick={handleCopyMatrixToSpreadsheet}
+												className="flex cursor-pointer items-center gap-1.5 rounded-lg border border-purple-200 bg-purple-50 px-3 py-1.5 text-xs font-bold text-purple-700 hover:bg-purple-100 transition-colors shadow-xs"
+											>
+												<ClipboardCheck size={14} />
+												<span>Kopiuj tabelę (Excel / Sheets)</span>
+											</button>
+										)}
+									</div>
+
+									{!summaryData.matrix || summaryData.matrix.branches.length === 0 ? (
+										<div className="rounded-xl border border-slate-200 bg-slate-50 p-8 text-center text-slate-500">
+											Brak zrealizowanych wydruków w wybranym przedziale czasowym.
+										</div>
+									) : (
+										(() => {
+											const matrix = summaryData.matrix;
+											const branchesCountPerPrinter: Record<string, number> = {};
+											matrix.printers.forEach((p) => {
+												branchesCountPerPrinter[p.key] = matrix.branches.filter(
+													(b) => (b.countsByPrinter[p.key] ?? 0) > 0
+												).length;
+											});
+
+											return (
+												<div className="overflow-x-auto rounded-xl border border-slate-200 bg-white shadow-xs">
+													<table className="w-full border-collapse text-left text-xs">
+														<thead>
+															<tr className="border-b border-slate-200 bg-slate-50/90">
+																<th className="sticky left-0 z-10 bg-slate-50 px-4 py-3 font-extrabold uppercase tracking-wider text-slate-600 border-r border-slate-200 min-w-[180px]">
+																	Oddział \ Drukarz
+																</th>
+																{matrix.printers.map((printer) => {
+																	const multiBranch = (branchesCountPerPrinter[printer.key] ?? 0) > 1;
+																	return (
+																		<th
+																			key={printer.key}
+																			className={`px-3.5 py-3 text-center font-extrabold whitespace-nowrap min-w-[115px] ${
+																				printer.isOffice
+																					? 'bg-indigo-50/70 text-indigo-800'
+																					: multiBranch
+																					? 'bg-purple-50/60 text-purple-900'
+																					: 'text-slate-700'
+																			}`}
+																		>
+																			<div className="flex flex-col items-center gap-0.5">
+																				<span className="flex items-center gap-1">
+																					{printer.isOffice ? (
+																						<BuildingFill size={12} className="text-indigo-600" />
+																					) : (
+																						<PrinterFill size={11} className="text-purple-500" />
+																					)}
+																					<span>{printer.name}</span>
+																				</span>
+																				{multiBranch && (
+																					<span className="rounded-full bg-purple-100 px-1.5 py-0.2 text-[10px] font-bold text-purple-700">
+																						{branchesCountPerPrinter[printer.key]}{' '}
+																						{branchesCountPerPrinter[printer.key] < 5 ? 'oddziały' : 'oddziałów'}
+																					</span>
+																				)}
+																			</div>
+																		</th>
+																	);
+																})}
+																<th className="sticky right-0 z-10 bg-slate-100 px-4 py-3 text-right font-extrabold uppercase tracking-wider text-slate-800 border-l border-slate-200 whitespace-nowrap">
+																	Suma oddziału
+																</th>
+															</tr>
+														</thead>
+														<tbody className="divide-y divide-slate-100">
+															{matrix.branches.map((branch) => (
+																<tr key={branch.branchId} className="hover:bg-slate-50/70 transition-colors">
+																	<td className="sticky left-0 z-10 bg-white px-4 py-3 font-bold text-slate-800 border-r border-slate-200 whitespace-nowrap">
+																		{branch.branchName}
+																	</td>
+																	{matrix.printers.map((printer) => {
+																		const count = branch.countsByPrinter[printer.key] ?? 0;
+																		const pct =
+																			printer.totalPrinted > 0 && count > 0
+																				? Math.round((count / printer.totalPrinted) * 100)
+																				: 0;
+																		const multiBranch = (branchesCountPerPrinter[printer.key] ?? 0) > 1;
+
+																		return (
+																			<td
+																				key={printer.key}
+																				className={`px-3.5 py-3 text-center whitespace-nowrap ${
+																					printer.isOffice
+																						? 'bg-indigo-50/20'
+																						: multiBranch && count > 0
+																						? 'bg-purple-50/30'
+																						: ''
+																				}`}
+																			>
+																				{count === 0 ? (
+																					<span className="text-slate-300 select-none">—</span>
+																				) : (
+																					<div className="flex flex-col items-center leading-tight">
+																						<span
+																							className={`text-sm font-black ${
+																								printer.isOffice
+																									? 'text-indigo-700'
+																									: 'text-slate-800'
+																							}`}
+																						>
+																							{count}
+																						</span>
+																						{multiBranch && (
+																							<span
+																								className="mt-0.5 text-[10px] font-bold text-purple-600"
+																								title={`${pct}% wszystkich wydruków drukarza ${printer.name} w tym okresie`}
+																							>
+																								{pct}%
+																							</span>
+																						)}
+																					</div>
+																				)}
+																			</td>
+																		);
+																	})}
+																	<td className="sticky right-0 z-10 bg-slate-50/95 px-4 py-3 text-right font-black text-slate-900 border-l border-slate-200 whitespace-nowrap text-sm">
+																		{branch.totalPrinted}
+																	</td>
+																</tr>
+															))}
+														</tbody>
+														<tfoot>
+															<tr className="border-t-2 border-slate-200 bg-slate-50 font-extrabold">
+																<td className="sticky left-0 z-10 bg-slate-50 px-4 py-3 text-slate-800 uppercase tracking-wider border-r border-slate-200">
+																	Suma drukarza
+																</td>
+																{matrix.printers.map((printer) => (
+																	<td
+																		key={printer.key}
+																		className={`px-3.5 py-3 text-center text-sm font-black whitespace-nowrap ${
+																			printer.isOffice
+																				? 'bg-indigo-50/60 text-indigo-800'
+																				: 'text-purple-700'
+																		}`}
+																	>
+																		{printer.totalPrinted}
+																	</td>
+																))}
+																<td className="sticky right-0 z-10 bg-purple-600 px-4 py-3 text-right text-sm font-black text-white border-l border-purple-700 whitespace-nowrap">
+																	{matrix.grandTotalPrinted} szt.
+																</td>
+															</tr>
+														</tfoot>
+													</table>
+												</div>
+											);
+										})()
+									)}
+								</div>
+							) : (
+								/* WIDOK 2: TABELA PODZIAŁU NA GRUPY */
+								<div className="space-y-3">
+									<div className="flex items-center justify-between">
+										<h3 className="text-sm font-extrabold text-slate-800">
+											Rozbicie szczegółowe według grup ({summaryData.groupsSummary.length})
+										</h3>
+										<span className="text-xs text-slate-400">
+											Kliknij wiersz grupy, aby zobaczyć szczegóły paczek i uczniów
+										</span>
+									</div>
 
 								{summaryData.groupsSummary.length === 0 ? (
 									<div className="rounded-xl border border-slate-200 bg-slate-50 p-8 text-center text-slate-500">
@@ -457,13 +705,18 @@ export function PrinterSummaryModal({ isOpen, onClose }: PrinterSummaryModalProp
 																	className="rounded-lg border border-slate-200 bg-white p-3 space-y-2 shadow-xs"
 																>
 																	<div className="flex items-center justify-between text-xs border-b border-slate-100 pb-2">
-																		<div className="flex items-center gap-2">
+																		<div className="flex flex-wrap items-center gap-2">
 																			<span className="font-bold text-slate-700">
 																				Zajęcia: {new Date(b.lessonDate).toLocaleDateString('pl-PL')}
 																			</span>
 																			<span className="text-slate-400">
 																				(zgłoszono {new Date(b.createdAt).toLocaleDateString('pl-PL')})
 																			</span>
+																			{b.isHandledByOffice && (
+																				<span className="inline-flex items-center gap-1 rounded bg-indigo-50 px-1.5 py-0.5 text-[10px] font-bold text-indigo-700 border border-indigo-200">
+																					<BuildingFill size={10} /> Biuro
+																				</span>
+																			)}
 																		</div>
 																		<span className="font-extrabold text-purple-700">
 																			{b.modelsPrintedCount} wydrukowanych
@@ -504,7 +757,8 @@ export function PrinterSummaryModal({ isOpen, onClose }: PrinterSummaryModalProp
 										})}
 									</div>
 								)}
-							</div>
+								</div>
+							)}
 						</>
 					) : null}
 				</div>

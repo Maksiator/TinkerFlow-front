@@ -290,6 +290,7 @@ export interface PrinterBatchSummary {
 	modelsPrintedCount: number;
 	modelsFailedCount: number;
 	jobs: PrinterJobSummary[];
+	isHandledByOffice?: boolean;
 }
 
 export interface PrinterGroupSummary {
@@ -303,10 +304,31 @@ export interface PrinterGroupSummary {
 	batches: PrinterBatchSummary[];
 }
 
+export interface MatrixPrinterColumn {
+	key: string;
+	name: string;
+	isOffice: boolean;
+	totalPrinted: number;
+}
+
+export interface MatrixBranchRow {
+	branchId: string;
+	branchName: string;
+	totalPrinted: number;
+	countsByPrinter: Record<string, number>;
+}
+
+export interface BranchPrinterMatrix {
+	printers: MatrixPrinterColumn[];
+	branches: MatrixBranchRow[];
+	grandTotalPrinted: number;
+}
+
 export interface PrinterSummaryResponse {
 	totalModelsPrinted: number;
 	totalModelsFailed: number;
 	totalBatchesCompleted: number;
 	totalGroups: number;
 	groupsSummary: PrinterGroupSummary[];
+	matrix?: BranchPrinterMatrix | null;
 }
