@@ -1,7 +1,13 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { ArrowLeft, CheckCircleFill, ExclamationCircleFill, ArrowDownCircleFill, SortNumericDown } from 'react-bootstrap-icons';
-import { projectService, type ProjectRequest, ProjectSoftware } from '../api/projectService';
+import {
+	projectService,
+	type Project,
+	type ProjectRequest,
+	ProjectSoftware,
+	isProjectAdvancedTrack,
+} from '../api/projectService';
 import toast from 'react-hot-toast';
 
 interface PreviewProject {
@@ -14,49 +20,63 @@ interface PreviewProject {
 
 export function AdminProjectsBulkAdd() {
 	const navigate = useNavigate();
+	const [allProjects, setAllProjects] = useState<Project[]>([]);
 	const [rawText, setRawText] = useState('');
 	const [previewRows, setPreviewRows] = useState<PreviewProject[]>([]);
 	const [isSaving, setIsSaving] = useState(false);
 	const [software, setSoftware] = useState<ProjectSoftware>(ProjectSoftware.Tinkercad);
 	const [isAdvanced, setIsAdvanced] = useState(false);
 
-	// Stan kolejności z bazy danych
-	const [existingMaxOrder, setExistingMaxOrder] = useState<number>(0);
-	const [existingCount, setExistingCount] = useState<number>(0);
 	const [orderMode, setOrderMode] = useState<'end' | 'custom'>('end');
 	const [customStartOrder, setCustomStartOrder] = useState<number>(1);
 
+	const effectiveIsAdvanced = software === ProjectSoftware.SolidWorks ? true : isAdvanced;
+
+	const trackStats = useMemo(() => {
+		const trackProjects = allProjects.filter((p) => isProjectAdvancedTrack(p) === effectiveIsAdvanced);
+		const maxOrder = trackProjects.length > 0 ? Math.max(...trackProjects.map((p) => p.sequenceOrder)) : 0;
+		return {
+			count: trackProjects.length,
+			maxOrder,
+		};
+	}, [allProjects, effectiveIsAdvanced]);
+
 	useEffect(() => {
-		projectService.getAll().then((projects) => {
-			const maxOrder = projects.length > 0 ? Math.max(...projects.map((p) => p.sequenceOrder)) : 0;
-			setExistingMaxOrder(maxOrder);
-			setExistingCount(projects.length);
-			setCustomStartOrder(maxOrder + 1);
-		}).catch((err) => {
-			console.error('Błąd pobierania projektów:', err);
-		});
+		projectService
+			.getAll()
+			.then((projects) => {
+				setAllProjects(projects);
+			})
+			.catch((err) => {
+				console.error('Błąd pobierania projektów:', err);
+			});
 	}, []);
 
-	const parseTextToRows = (text: string, mode: 'end' | 'custom', customStart: number, maxOrder: number): PreviewProject[] => {
+	const parseTextToRows = (
+		text: string,
+		mode: 'end' | 'custom',
+		customStart: number,
+		maxOrder: number,
+	): PreviewProject[] => {
 		if (!text.trim()) return [];
-		const baseOrder = mode === 'end' ? maxOrder + 1 : (Number(customStart) || 1);
+		const baseOrder = mode === 'end' ? maxOrder + 1 : Number(customStart) || 1;
 		const lines = text.split('\n').filter((l) => l.trim().length > 0);
 
 		return lines.map((line, index) => {
 			let name = '';
 			let code = '';
-			let isValid = false;
+			const trimmedLine = line.trim();
+			const match = trimmedLine.match(/(c\d+\s+l\d+(?:-\d+)?)$/i);
 
-			const match = line.match(/(c\d+\s+l\d+(?:-\d+)?)$/i);
-
-			if (match) {
+			if (match && match.index !== undefined && match.index > 0) {
 				code = match[1].toUpperCase();
-				name = line.substring(0, match.index).trim();
+				name = trimmedLine.substring(0, match.index).trim();
 				name = name.replace(/[\t;,-]+$/, '').trim();
-				isValid = name.length > 0 && code.length > 0;
 			} else {
-				name = line.trim();
+				name = trimmedLine.replace(/[\t;,-]+$/, '').trim();
 			}
+
+			const isValid = name.length > 0;
 
 			return {
 				id: `proj-${index}`,
@@ -68,27 +88,36 @@ export function AdminProjectsBulkAdd() {
 		});
 	};
 
+	useEffect(() => {
+		if (orderMode === 'end') {
+			setCustomStartOrder(trackStats.maxOrder + 1);
+		}
+		if (rawText.trim()) {
+			setPreviewRows(parseTextToRows(rawText, orderMode, customStartOrder, trackStats.maxOrder));
+		}
+	}, [trackStats.maxOrder, effectiveIsAdvanced]);
+
 	const handleTextChange = (e: React.ChangeEvent<HTMLTextAreaElement>) => {
 		const newText = e.target.value;
 		setRawText(newText);
-		setPreviewRows(parseTextToRows(newText, orderMode, customStartOrder, existingMaxOrder));
+		setPreviewRows(parseTextToRows(newText, orderMode, customStartOrder, trackStats.maxOrder));
 	};
 
 	const handleOrderModeChange = (mode: 'end' | 'custom') => {
 		setOrderMode(mode);
-		setPreviewRows(parseTextToRows(rawText, mode, customStartOrder, existingMaxOrder));
+		setPreviewRows(parseTextToRows(rawText, mode, customStartOrder, trackStats.maxOrder));
 	};
 
 	const handleCustomStartChange = (val: number) => {
 		const safeVal = Math.max(1, val);
 		setCustomStartOrder(safeVal);
-		setPreviewRows(parseTextToRows(rawText, 'custom', safeVal, existingMaxOrder));
+		setPreviewRows(parseTextToRows(rawText, 'custom', safeVal, trackStats.maxOrder));
 	};
 
 	const handleSubmit = async () => {
 		const invalidCount = previewRows.filter((r) => !r.isValid).length;
 		if (invalidCount > 0) {
-			toast.error(`Masz ${invalidCount} błędnych wierszy. Popraw format.`);
+			toast.error(`Masz ${invalidCount} pustych lub błędnych wierszy. Popraw format.`);
 			return;
 		}
 
@@ -101,7 +130,7 @@ export function AdminProjectsBulkAdd() {
 				isPractice: false,
 				isYearBoundary: false,
 				software: software,
-				isAdvanced: software === ProjectSoftware.SolidWorks ? true : isAdvanced,
+				isAdvanced: effectiveIsAdvanced,
 			}));
 
 			await projectService.createBulk(payload);
@@ -125,13 +154,15 @@ export function AdminProjectsBulkAdd() {
 			</button>
 
 			<div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
-				<h1 className="mb-2 text-2xl font-bold text-slate-800">Import Harmonogramu</h1>
+				<h1 className="mb-2 text-2xl font-bold text-slate-800">Masowy Import Projektów</h1>
 				<p className="mb-6 text-slate-500">
-					Wklej harmonogram lekcji. System sam znajdzie kod na końcu wiersza. <br />
-					Oczekiwany format: <strong>Nazwa Projektu C1 L2</strong> lub <strong>Nazwa C1 L2-3</strong>
+					Wklej listę projektów (jeden w wierszu). Kod projektu na końcu wiersza jest <strong>opcjonalny</strong>.
+					<br />
+					Przykłady: <strong>Nazwa Projektu C1 L2</strong>, <strong>Nazwa C1 L2-3</strong> albo sama{' '}
+					<strong>Nazwa Projektu</strong> (bez kodu).
 				</p>
 
-				{/* Opcje oprogramowania i zaawansowania */}
+				{/* Opcje oprogramowania i listy */}
 				<div className="mb-6 grid grid-cols-1 md:grid-cols-2 gap-4 rounded-xl border border-slate-200 bg-slate-50 p-4">
 					<div>
 						<label className="mb-1 block text-sm font-bold text-slate-700">Oprogramowanie dla importowanych</label>
@@ -155,28 +186,34 @@ export function AdminProjectsBulkAdd() {
 						<label className="flex cursor-pointer items-center gap-2 text-sm font-bold text-slate-700">
 							<input
 								type="checkbox"
-								checked={isAdvanced}
+								checked={effectiveIsAdvanced}
 								disabled={software === ProjectSoftware.SolidWorks}
 								onChange={(e) => setIsAdvanced(e.target.checked)}
-								className="h-4 w-4 cursor-pointer rounded border-slate-300 text-blue-600 focus:ring-blue-500"
+								className="h-4 w-4 cursor-pointer rounded border-slate-300 text-purple-600 focus:ring-purple-500"
 							/>
-							<span>Oznacz jako Projekty Spoza harmonogramu</span>
+							<span>Dodaj do Listy Zaawansowanej (spoza zwykłego harmonogramu)</span>
 						</label>
 						<p className="mt-1 text-xs text-slate-500">
 							{software === ProjectSoftware.SolidWorks
-								? 'SolidWorks jest automatycznie oznaczany jako projekt zaawansowany.'
-								: 'Dostępne w grupach zaawansowanych oraz jako opcjonalne projekty dla szybszych uczniów w grupach standardowych.'}
+								? 'SolidWorks jest automatycznie dodawany do osobnej listy zaawansowanej.'
+								: 'Lista zaawansowana ma własną numerację pozycji (1..N), niezależną od zwykłego harmonogramu.'}
 						</p>
 					</div>
 				</div>
 
-				{/* Numeracja i kolejność w bazie */}
+				{/* Numeracja i kolejność na wybranej liście */}
 				<div className="mb-6 rounded-xl border border-slate-200 bg-slate-50 p-4">
 					<div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
 						<div>
-							<h3 className="text-sm font-bold text-slate-800">Pozycja / Numeracja w harmonogramie</h3>
+							<h3 className="text-sm font-bold text-slate-800">
+								Pozycja na liście{' '}
+								<span className={effectiveIsAdvanced ? 'text-purple-700' : 'text-blue-700'}>
+									{effectiveIsAdvanced ? 'Zaawansowanej' : 'Zwykłej'}
+								</span>
+							</h3>
 							<p className="text-xs text-slate-500">
-								Wybierz, w którym miejscu listy mają znaleźć się nowe projekty (obecnie w bazie jest {existingCount} projektów, max Lp. #{existingMaxOrder}).
+								Obecnie na tej liście jest <strong>{trackStats.count}</strong> projektów (ostatnia pozycja:{' '}
+								<strong>#{trackStats.maxOrder}</strong>).
 							</p>
 						</div>
 
@@ -191,7 +228,7 @@ export function AdminProjectsBulkAdd() {
 								}`}
 							>
 								<ArrowDownCircleFill size={14} />
-								Dodaj na samym końcu (od #{existingMaxOrder + 1})
+								Dodaj na końcu tej listy (od #{trackStats.maxOrder + 1})
 							</button>
 
 							<button
@@ -230,7 +267,7 @@ export function AdminProjectsBulkAdd() {
 							value={rawText}
 							onChange={handleTextChange}
 							className="h-96 w-full rounded-lg border border-slate-300 p-4 font-mono text-sm leading-relaxed transition-all outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500"
-							placeholder="Zdalnie sterowany samochód wyścigowy C1 L1&#10;Mechaniczne ramię robota C1 L2-3"
+							placeholder={'Zdalnie sterowany samochód wyścigowy C1 L1\nMechaniczne ramię robota\nSilnik V8 (bez kodu)'}
 						/>
 					</div>
 
@@ -248,7 +285,7 @@ export function AdminProjectsBulkAdd() {
 											<th className="p-3 font-bold">Kolejność</th>
 											<th className="p-3 font-bold">Status</th>
 											<th className="p-3 font-bold">Nazwa</th>
-											<th className="p-3 font-bold">Kod</th>
+											<th className="p-3 font-bold">Kod (opcj.)</th>
 										</tr>
 									</thead>
 									<tbody>
@@ -264,7 +301,7 @@ export function AdminProjectsBulkAdd() {
 															onChange={(e) => {
 																const val = parseInt(e.target.value) || 1;
 																setPreviewRows((prev) =>
-																	prev.map((r) => (r.id === row.id ? { ...r, sequenceOrder: val } : r))
+																	prev.map((r) => (r.id === row.id ? { ...r, sequenceOrder: val } : r)),
 																);
 															}}
 															className="w-16 rounded border border-slate-200 px-2 py-1 text-xs font-bold font-mono outline-none focus:border-blue-500"
@@ -276,13 +313,15 @@ export function AdminProjectsBulkAdd() {
 													{row.isValid ? (
 														<CheckCircleFill className="text-green-500" title="Poprawny" />
 													) : (
-														<ExclamationCircleFill className="text-red-500" title="Brak prawidłowego kodu (Cx Lx)" />
+														<ExclamationCircleFill className="text-red-500" title="Brak nazwy projektu" />
 													)}
 												</td>
 												<td className="p-3 font-semibold text-slate-800">
 													{row.name || <span className="text-xs text-red-500">Błąd formatu</span>}
 												</td>
-												<td className="p-3 font-mono text-blue-600">{row.code || '-'}</td>
+												<td className="p-3 font-mono text-blue-600">
+													{row.code || <span className="font-sans text-xs text-slate-300">—</span>}
+												</td>
 											</tr>
 										))}
 									</tbody>

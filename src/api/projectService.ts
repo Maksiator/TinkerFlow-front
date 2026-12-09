@@ -29,8 +29,27 @@ export interface Project {
 	software: ProjectSoftware;
 	isAdvanced: boolean;
 }
-// Omit usuwa 'id' z interfejsu Project, zostawiając resztę
-export type ProjectRequest = Omit<Project, 'id'>;
+
+export interface ProjectRequest {
+	name: string;
+	code?: string;
+	sequenceOrder?: number;
+	isPractice: boolean;
+	isYearBoundary: boolean;
+	software: ProjectSoftware;
+	isAdvanced: boolean;
+}
+
+export const isProjectAdvancedTrack = (p: Pick<Project, 'isAdvanced' | 'software'>): boolean =>
+	Boolean(p.isAdvanced || p.software === ProjectSoftware.SolidWorks);
+
+export const sortProjectsByTrackAndOrder = (list: Project[]): Project[] =>
+	[...list].sort((a, b) => {
+		const trackA = isProjectAdvancedTrack(a) ? 1 : 0;
+		const trackB = isProjectAdvancedTrack(b) ? 1 : 0;
+		if (trackA !== trackB) return trackA - trackB;
+		return a.sequenceOrder - b.sequenceOrder;
+	});
 
 export const projectService = {
 	// GET
@@ -39,7 +58,7 @@ export const projectService = {
 		if (software !== undefined) params.software = software;
 		if (isAdvanced !== undefined) params.isAdvanced = isAdvanced;
 		const response = await apiClient.get<Project[]>('/projects', { params });
-		return response.data.sort((a, b) => a.sequenceOrder - b.sequenceOrder);
+		return sortProjectsByTrackAndOrder(response.data);
 	},
 
 	// POST

@@ -172,7 +172,11 @@ export function Matrix() {
 									const projInfo = allProjects.find((x) => x.id === p.projectId);
 									projectMap[p.projectId] = {
 										id: p.projectId,
-										name: projInfo ? `${projInfo.name} (${projInfo.code})` : 'Nieznany projekt',
+										name: projInfo
+											? projInfo.code
+												? `${projInfo.name} (${projInfo.code})`
+												: projInfo.name
+											: 'Nieznany projekt',
 										groups: [],
 										totalQty: 0,
 									};

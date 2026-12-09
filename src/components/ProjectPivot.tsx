@@ -129,7 +129,7 @@ export function ProjectPivot({ groupId, refreshTrigger = 0 }: ProjectPivotProps)
 		return projects.filter((p) => {
 			const matchesSearch =
 				p.name.toLowerCase().includes(searchTerm.toLowerCase()) ||
-				p.code.toLowerCase().includes(searchTerm.toLowerCase());
+				(p.code || '').toLowerCase().includes(searchTerm.toLowerCase());
 			if (!matchesSearch) return false;
 
 			// Reguły dla grupy STANDARDOWEJ:
@@ -569,17 +569,19 @@ export function ProjectPivot({ groupId, refreshTrigger = 0 }: ProjectPivotProps)
 														title="Projekt spoza harmonogramu"
 													/>
 												)}
-												<span
-													className={`text-[10px] font-bold md:text-xs shrink-0 ${
-														isSolidWorks
-															? 'text-rose-600 font-extrabold'
-															: isAdvancedProject
-															? 'text-purple-600 font-extrabold'
-															: 'text-blue-500'
-													}`}
-												>
-													{project.code}
-												</span>
+												{project.code && (
+													<span
+														className={`text-[10px] font-bold md:text-xs shrink-0 ${
+															isSolidWorks
+																? 'text-rose-600 font-extrabold'
+																: isAdvancedProject
+																? 'text-purple-600 font-extrabold'
+																: 'text-blue-500'
+														}`}
+													>
+														{project.code}
+													</span>
+												)}
 												<span className="text-[11px] leading-tight md:text-sm">{project.name}</span>
 											</div>
 											<div className="flex items-center gap-1 shrink-0">
